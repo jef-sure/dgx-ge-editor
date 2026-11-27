@@ -189,6 +189,10 @@ const AnimText = {
                     }
                     if (p.kind === 'group') return this.at.findIndex(x => x && x.group === p.name);
                     if (p.kind === 'rule' && Number.isInteger(p.line)) return this.at.findIndex(x => x && x.rule === p.line);
+                    if (p.kind === 'keys' && Number.isInteger(p.name)) {
+                        const i = Number.isInteger(p.line) ? this.at.findIndex(x => x && x.keys === p.name && x.line === p.line) : -1;
+                        return i >= 0 ? i : this.at.findIndex(x => x && x.keys === p.name && x.line === undefined);
+                    }
                     return -1;
                 };
                 for (const p of this.checks.errors) put(lineOf(p), true, p.text);

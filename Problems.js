@@ -243,6 +243,9 @@ const Problems = {
             w.animView = 'transitions';
             w.animTab = 'groups';
             w.group = p.name;
+        } else if (p.kind === 'keys') {
+            w.animView = 'transitions';
+            w.animTab = 'keys';
         }
         return w;
     },

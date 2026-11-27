@@ -320,7 +320,7 @@ PNG files.
 | Kinds | The kinds. **+** makes a new one, **+ control…** makes a control from a template. Each kind shows two numbers, pictures · scripts, and a ⚠ or ✖ if it has problems | Clicking a name opens the frames (or the scripts, if there are no pictures); the current kind is expanded |
 | · Frames | The kind's frames | The frame canvas, the kind and frame properties, the frame strip |
 | · Scripts | The kind's scripts: everything it does (frames, movement, hits, touches, senses); below it, the list of scripts grouped by the state machine's groups; **+** makes a new one | The scripts as text (or as steps), the selected state's transitions on the right, the player at the bottom |
-| · Transitions | Transitions between scripts on events | Rules, By event, Groups, Graph, Matrix |
+| · Transitions | Transitions between scripts on events | Rules, By event, Groups, Buttons, Graph, Matrix |
 | · Game frames | A table of frames by number (for frames given as numbers, as in PoP) | The table "number → picture, dx, dy" |
 | Palettes | The file's palettes (colour sets without pictures) and the palette of the current frame's picture | The canvas, with the palettes on the right |
 | Masks | All masks of the project and which of them meet (Meets) | The canvas, with the mask table on the right |
@@ -672,7 +672,7 @@ state with its transitions; the bottom shows the player.
 | --- | --- |
 | Scripts | The kind's scripts in the middle |
 | Text / Steps | The scripts as `.anim` text, or as step cards |
-| Transitions | Transitions: Rules, By event, Groups, Graph, Matrix |
+| Transitions | Transitions: Rules, By event, Groups, Buttons, Graph, Matrix |
 | Game frames | The table of frames by number |
 | name, + script | A new script with this name after the selected one (empty means `script`) |
 | + step | A new step with a frame after the selected step |
@@ -782,6 +782,17 @@ text, the way the engine reads it and the way it lies in the game folder
   add or remove a script ("+ state" also first shows what it would give),
   edit a group's rules and add new ones. Naming a script twice in a group is
   an error.
+- **Buttons**: the keys rules (DGX-GE 0.7.2): what the buttons do in a state.
+  Each block is `keys` with the scripts or groups it is for, then its lines
+  in order; a block of one name that is no script and no group is a piece,
+  put into other blocks by `include`. A line is edited as its text (Enter
+  takes it; a text the language refuses is said under it and not taken),
+  moved up and down (the order matters: the lines are looked at one after
+  another, and `stop` ends the look), removed; under it, what it does in
+  words, and the problems the checks find there. **+ keys** adds a block for
+  the names typed (or the current state). At the bottom, the states that
+  have no keys rules. The state on the right shows its own lines under
+  **Buttons:**, the pieces put in.
 - **Graph**: the selected state in the centre; on the right, where it leads
   (by itself or through its groups); on the left, where it is entered from;
   "neighbours 2" adds the neighbours' neighbours; **Group** shows the states
@@ -823,6 +834,7 @@ the animation restarts the preview.
 | pockets, amount | What the character has in its pockets ("DAGGER 3, SWORD 1") and how many things it holds itself: `count()` reads the pockets, `draw` takes a thing in hand, `stow` puts it back |
 | game | Only for a kind that asks the game questions: the game's answers for the preview ("fuel 3"); unnamed ones are 0, as in the engine without the game's function |
 | Masks | The frame's masks; after a `masks` statement, only the active ones |
+| Buttons | Only for a kind with keys rules: the keyboard is the player's pad, and once a tick the keys rules of the current script run from it, as `dgx_ge_actor_control` runs them (lines in order, the first `stop` ends the look, `use` makes held buttons not fresh until let go). Arrows, Z — a, X — b, A — x, S — y, Q — lb, W — rb, Enter — start, Shift — select; with Look left the left and right arrows swap, so an arrow points where the actor is seen to go. `key()` in the steps reads the same pad. Beside the box, the buttons held (* — used) |
 | Events | Event buttons to the right of the scene: green ones are those the current state answers. A click sends the event |
 
 Above the buttons is where the character is: state, step, frame,

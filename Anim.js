@@ -155,6 +155,7 @@ const Anim = {
             groups: [],
             scripts: [],
             rules: []
+            // keys: blocks of keys rules, [{names, lines}] (parseKeysLine), only when the animation has some
         };
     },
 
@@ -363,6 +364,27 @@ const Anim = {
                 if (!this.axes.includes(name)) throw new Error('axis(' + name + '): no such axis (' + this.axes.join(', ') + ')');
                 return ['axis', this.axes.indexOf(name)];
             }
+            // key(NAME), fresh(NAME), pressed(NAME): a button of the same input, 1 or 0 — held; held and not used by a
+            // move; went down since the last look. Where axis may be read, and only there
+            if (t in this.keyHow && !own && peek() === '(') {
+                if (ctx.actor === false || ctx.animation === false || !ctx.allowParams) throw new Error(t + ' is read by a script of an animation, there is none here');
+                if (ctx.allowT) throw new Error(t + ' is not for a path: its formula gives the place by t alone');
+                take('(');
+                const name = take();
+                take(')');
+                if (!(name in this.keys)) throw new Error(t + '(' + name + '): no such button (' + Object.keys(this.keys).join(', ') + ')');
+                return ['key', this.keyHow[t] << 5 | this.keys[name]];
+            }
+            // in(TABLE, value): 1 when the value is one of the table's numbers
+            if (t === 'in' && peek() === '(') {
+                take('(');
+                const name = take();
+                if (!ctx.tables || !(name in ctx.tables)) throw new Error("in(<table>, <value>): no table '" + name + "' (declared before it is read)");
+                take(',');
+                const value = choice();
+                take(')');
+                return ['in', name, value, ctx.tables[name]];
+            }
             if (t === 'amount' && !own) {
                 if (ctx.actor === false || !ctx.allowParams) throw new Error('amount is how many an actor is, there is none here');
                 if (ctx.allowT) throw new Error('amount is not for a path');
@@ -423,6 +445,12 @@ const Anim = {
             if (t === 'music' && !named) {
                 if (ctx.allowT) throw new Error('music is not for a path: its formula gives the place by t alone');
                 return ['music'];
+            }
+            // image: the picture the actor shows now, its number in the pack (-1 none)
+            if (t === 'image' && !named) {
+                if (ctx.actor === false || !ctx.allowParams) throw new Error('image is the picture of an actor, there is none here');
+                if (ctx.allowT) throw new Error('image is not for a path: its formula gives the place by t alone');
+                return ['image'];
             }
             if (t === 'rotation' && !named) {
                 if (ctx.actor === false || !ctx.allowParams) throw new Error('rotation is the turn of an actor, there is none here');
@@ -552,6 +580,12 @@ const Anim = {
             }
             return ['table', node[1], index, node[3]];
         }
+        if (node[0] === 'in') {
+            // a constant value: whether the table has it, as the assembler works it out
+            const value = this.foldExpr(node[2]);
+            if (value[0] === 'num') return ['num', +node[3].includes(value[1])];
+            return ['in', node[1], value, node[3]];
+        }
         if (node[0] !== 'op') return node;
         const args = node[2].map(a => this.foldExpr(a));
         if (args.every(a => a[0] === 'num') && node[1] !== 'rnd') return ['num', this.calc(node[1], args.map(a => a[1]))];
@@ -588,6 +622,16 @@ const Anim = {
             case 'axis':
                 // no pad in the editor: 0, as the engine without input
                 return velocity && velocity.axis ? velocity.axis(node[1]) : 0;
+            case 'key':
+                // a button of the player's input: none, 0 (as the engine without input)
+                return velocity && velocity.key ? velocity.key(node[1]) : 0;
+            case 'image':
+                // the picture shown, its number in the pack; none: -1
+                return velocity && velocity.image ? velocity.image() : -1;
+            case 'in': {
+                const v = this.evalExpr(node[2], params, t, velocity);
+                return +node[3].includes(v);
+            }
             case 'pic':
                 return velocity && velocity.picture ? velocity.picture(node[1]) : 0;
             case 'table': {
@@ -624,7 +668,7 @@ const Anim = {
     // a tree with its pictures as numbers (their own numbers are the pack's), to be worked out as the assembler does
     picturesAsNumbers(node) {
         if (node[0] === 'pic') return ['num', 0];
-        if (node[0] === 'table') return ['table', node[1], this.picturesAsNumbers(node[2]), node[3]];
+        if (node[0] === 'table' || node[0] === 'in') return [node[0], node[1], this.picturesAsNumbers(node[2]), node[3]];
         return node[0] === 'op' ? ['op', node[1], node[2].map(a => this.picturesAsNumbers(a))] : node;
     },
     // a tree of numbers and pictures alone: the assembler works it out (a frame of it is a plain frame)
@@ -726,6 +770,39 @@ const Anim = {
     // the ways of steer: how many numbers before to/from/angle (speed, force[, radius or spread]), the word, how many after
     // axis(NAME): the axes of a pad in the order of DGX_GE_AXIS_* (dgx_ge_input.h), their numbers in the blob
     axes: ['lx', 'ly', 'rx', 'ry', 'lt', 'rt'],
+    // the buttons of a pad by their names and the numbers of their bits (DGX_GE_KEY_*); fwd and back: the arrow the actor
+    // faces, the one behind it (the pad's button BACK is select here)
+    keys: {
+        left: 0,
+        right: 1,
+        up: 2,
+        down: 3,
+        action: 4,
+        a: 4,
+        start: 5,
+        select: 6,
+        b: 7,
+        x: 8,
+        y: 9,
+        home: 10,
+        lb: 11,
+        rb: 12,
+        lt: 13,
+        rt: 14,
+        l3: 15,
+        r3: 16,
+        fwd: 30,
+        back: 31
+    },
+    // how key(), fresh(), pressed() read a button: bits 5-6 of its number in the code
+    keyHow: {
+        key: 0,
+        fresh: 1,
+        pressed: 2
+    },
+    // what a line of keys rules does (its first word), and the statements of the animation that end a block of them
+    keysWords: ['event', 'use', 'signal', 'stop', 'include'],
+    keysEnd: ['keys', 'script', 'label', 'on', 'group', 'event', 'param', 'define', 'table', 'game', 'pockets', 'stack'],
     steerWays: {
         seek: [2, 'to', 2],
         flee: [2, 'from', 2],
@@ -1447,15 +1524,16 @@ const Anim = {
             high = 0;
         const emit = node => {
             if (node[0] === 'num' || node[0] === 'param' || node[0] === 't' || node[0] === 'vx' || node[0] === 'vy' || node[0] === 'now' || node[0] === 'x' || node[0] === 'y' ||
-                node[0] === 'amount' || node[0] === 'count' || node[0] === 'pic' || node[0] === 'timer' || node[0] === 'axis' || node[0] === 'music' || node[0] === 'rotation') {
-                // a picture is its number, as a number is; axis: the step and the number of the axis
-                bytes += node[0] === 'num' || node[0] === 'pic' ? 5 : node[0] === 'param' || node[0] === 'timer' || node[0] === 'axis' ? 2 : node[0] === 'count' ? 3 : 1;
+                node[0] === 'amount' || node[0] === 'count' || node[0] === 'pic' || node[0] === 'timer' || node[0] === 'axis' || node[0] === 'music' || node[0] === 'rotation' ||
+                node[0] === 'key' || node[0] === 'image') {
+                // a picture is its number, as a number is; axis, key: the step and the number of the axis, of the button
+                bytes += node[0] === 'num' || node[0] === 'pic' ? 5 : node[0] === 'param' || node[0] === 'timer' || node[0] === 'axis' || node[0] === 'key' ? 2 : node[0] === 'count' ? 3 : 1;
                 depth++;
             } else if (node[0] === 'its' || node[0] === 'game' || node[0] === 'game_var') {
                 bytes += 2;
                 depth++;
-            } else if (node[0] === 'table') {
-                // the index, then the read: op and the table's offset u16; the index is taken, the value put
+            } else if (node[0] === 'table' || node[0] === 'in') {
+                // the index (the value), then the read: op and the table's offset u16; the index is taken, the value put
                 emit(node[2]);
                 bytes += 3;
             } else {
@@ -1567,7 +1645,9 @@ const Anim = {
     },
     // a name of a define or a param renamed in the texts of expressions
     renameInExpressions(a, oldName, newName) {
-        const re = new RegExp('(^|[^\\p{L}\\p{N}_])' + oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_])', 'gu');
+        // not a name inside key(), axis(), timer(), count() and the like: a button, an axis, a timer, a kind
+        const re = new RegExp('(^|[^\\p{L}\\p{N}_])(?<!(?:^|[^\\p{L}\\p{N}_])(?:key|fresh|pressed|axis|timer|count)\\s*\\(\\s*)' +
+            oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_])', 'gu');
         const fix = v => typeof v === 'string' ? v.replace(re, (m, before) => before + newName) : v;
         for (const d of a.defines) d.value = fix(d.value);
         for (const p of a.params) p.value = fix(p.value);
@@ -1588,6 +1668,16 @@ const Anim = {
                 if (l.indexes) l.indexes = l.indexes.map(fix);
             }
         }
+        this.keysExpressions(a, fix);
+    },
+    // the expressions of the keys rules (conditions, signals) through fix
+    keysExpressions(a, fix) {
+        for (const b of a.keys || [])
+            for (const l of b.lines) {
+                if (l.cond !== undefined) l.cond = fix(l.cond);
+                for (const x of l.actions || [])
+                    if (x.do === 'signal') x.value = fix(x.value);
+            }
     },
     // masks named in the scripts follow their new names (names: {old: new}, all at once), where a mask goes only
     renameMasks(a, names) {
@@ -1626,6 +1716,7 @@ const Anim = {
                 if (l.args) l.args = l.args.map(fix);
             }
         }
+        this.keysExpressions(a, fix);
     },
     // a music renamed in the scripts that play it
     renameMusic(a, oldName, newName) {
@@ -1636,6 +1727,96 @@ const Anim = {
 
     ruleText(r) {
         return 'on ' + r.event + ': ' + r.source + ' -> ' + r.to + ' ' + r.when;
+    },
+
+    // a line of keys rules, its text without the word keys: {include: name}, or {actions: [{do: 'event', event} |
+    // {do: 'use', keys: [names]} | {do: 'signal', value} | {do: 'stop'}], cond: text of the condition, none: always}.
+    // Throws as the assembler refuses it (keys_line); the event, the signal and the condition are checked by check
+    parseKeysLine(line) {
+        line = line.trim();
+        const sp = line.search(/\s/);
+        const word = sp < 0 ? line : line.slice(0, sp);
+        const rest = sp < 0 ? '' : line.slice(sp).trim();
+        if (word === 'include') {
+            if (!this.isName(rest)) throw new Error('include <keys piece>, alone on its line');
+            return {
+                include: rest
+            };
+        }
+        const m = /^(.*?)\s+if\s+(.+)$/su.exec(line);
+        const [actions, cond] = m ? [m[1], m[2].trim()] : [line, undefined];
+        let out = {
+            actions: []
+        };
+        for (const part of this.splitTop(actions)) {
+            const s = part.search(/\s/);
+            const what = s < 0 ? part : part.slice(0, s);
+            const operand = s < 0 ? '' : part.slice(s).trim();
+            if (what === 'stop' && !operand) out.actions.push({
+                do: 'stop'
+            });
+            else if (what === 'event' && this.isName(operand)) out.actions.push({
+                do: 'event',
+                event: operand
+            });
+            else if (what === 'signal' && operand) out.actions.push({
+                do: 'signal',
+                value: /^\d+$/.test(operand) ? parseInt(operand, 10) : operand
+            });
+            else if (what === 'use' && operand) {
+                const keys = operand.replace(/,/g, ' ').split(/\s+/).filter(k => k);
+                for (const k of keys)
+                    if (k !== 'arrows' && !(k in this.keys)) throw new Error('use ' + k + ': no such button (' + Object.keys(this.keys).join(', ') + ', arrows)');
+                out.actions.push({
+                    do: 'use',
+                    keys: keys
+                });
+            } else throw new Error("'" + part + "': a line of keys rules is event <name>, use <buttons>, signal <n>, stop, by commas, then if <condition> (events are declared before the keys rules)");
+        }
+        if (cond !== undefined) out.cond = /^-?\d+$/.test(cond) ? parseInt(cond, 10) : cond;
+        return out;
+    },
+    // the text of a line of keys rules, as the language writes it
+    keysLineText(l) {
+        if (l.include !== undefined) return 'include ' + l.include;
+        const actions = (l.actions || []).map(x => x.do === 'event' ? 'event ' + x.event : x.do === 'use' ? 'use ' + x.keys.join(' ') :
+            x.do === 'signal' ? 'signal ' + x.value : x.do).join(', ');
+        return actions + (l.cond !== undefined && l.cond !== '' ? ' if ' + l.cond : '');
+    },
+    keysHeadText(b) {
+        return 'keys ' + b.names.join(', ');
+    },
+    // a block of keys rules is a piece (put in by include) when its one name is no script and no group
+    isKeysPiece(a, b) {
+        return b.names.length === 1 && !a.scripts.some(s => s.name === b.names[0]) && !a.groups.some(g => g.name === b.names[0]);
+    },
+    // the lines of a block with its includes put in (those that can be): [{line, from: names of the pieces it came through}]
+    keysLinesOf(a, b) {
+        let out = [];
+        const pieces = (a.keys || []).filter(k => this.isKeysPiece(a, k));
+        const flat = (lines, chain) => {
+            for (const l of lines) {
+                if (l.include === undefined) out.push({
+                    line: l,
+                    from: chain
+                });
+                else {
+                    const p = pieces.find(k => k.names[0] === l.include);
+                    if (p && !chain.includes(l.include)) flat(p.lines, chain.concat([l.include]));
+                }
+            }
+        };
+        flat(b.lines, []);
+        return out;
+    },
+    // the block of keys rules of a script (by its name or a group it is in), or null
+    keysOf(a, script) {
+        return (a.keys || []).find(b => !this.isKeysPiece(a, b) && b.names.some(n => this.keysMembers(a, n).includes(script))) || null;
+    },
+    // the scripts a name of a block of keys rules gives: a group's (a group first, as the assembler takes it), a script
+    keysMembers(a, name) {
+        const g = a.groups.find(g => g.name === name);
+        return g ? g.scripts : a.scripts.some(s => s.name === name) ? [name] : [];
     },
 
     // the pack names of the frames of a set -> their files
@@ -1666,6 +1847,7 @@ const Anim = {
         const ruleRe = /^([\p{L}\p{N}_]+)\s*:\s*([\p{L}\p{N}_]+)\s*->\s*([\p{L}\p{N}_]+)\s+(now|branch|end)$/u;
         let pending = []; // lines of comment, for the statement after them
         let at = [];
+        let inKeys = null; // the block of keys rules being read, while its lines follow
         // the comments of a line go with what it made
         const attach = (el, raw) => {
             if (pending.length) el.above = (el.above || []).concat(pending);
@@ -1690,7 +1872,30 @@ const Anim = {
             const word = sp < 0 ? line : line.slice(0, sp);
             const rest = sp < 0 ? '' : line.slice(sp).trim();
             try {
-                if (word === 'event') {
+                // a line of keys rules while its word is one of theirs (event too); a statement of the animation ends them
+                if (inKeys && this.keysWords.includes(word)) {
+                    inKeys.lines.push(attach(this.parseKeysLine(line), raw));
+                    at[i] = {
+                        keys: a.keys.length - 1,
+                        line: inKeys.lines.length - 1
+                    };
+                    return;
+                }
+                if (this.keysEnd.includes(word)) inKeys = null;
+                else if (inKeys) throw new Error("'" + word + "' in keys rules: event, use, signal, stop or include");
+                if (word === 'keys') {
+                    const names = rest.split(',').map(n => n.trim());
+                    if (!rest || !names.every(n => this.isName(n))) throw new Error('keys <script or group>, ...; or keys <name> of a piece to include');
+                    inKeys = attach({
+                        names: names,
+                        lines: []
+                    }, raw);
+                    (a.keys || (a.keys = [])).push(inKeys);
+                    current = null;
+                    at[i] = {
+                        keys: a.keys.length - 1
+                    };
+                } else if (word === 'event') {
                     for (const e of rest.split(',').map(x => x.trim())) {
                         if (!this.isName(e) || a.events.includes(e)) throw new Error("bad or repeated event '" + e + "'");
                         a.events.push(e);
@@ -1874,6 +2079,12 @@ const Anim = {
         blank();
         if (a.pockets !== undefined) put(heads.pockets, '', 'pockets ' + a.pockets);
         if (a.stack !== undefined) put(heads.stack, '', 'stack ' + a.stack);
+        // the keys rules after the events (event is a line of theirs), before the scripts; a statement ends a block
+        for (const b of a.keys || []) {
+            blank();
+            put(b, '', this.keysHeadText(b));
+            for (const l of b.lines) put(l, '    ', this.keysLineText(l));
+        }
         for (const s of a.scripts) {
             blank();
             put(s, '', 'script ' + s.name, this.scriptNote(s));
@@ -2328,6 +2539,8 @@ const Anim = {
             if (this.sourceRows(a, r.source) === null) err('rule', i, null, "no script or group '" + r.source + "'");
             if (!this.whens.includes(r.when)) err('rule', i, null, "bad time '" + r.when + "'");
         });
+        size = this.checkKeys(a, ctx, size, err);
+        if (size > 0xffff) err('keys', null, null, 'the code is too large with its keys rules');
         // two answers for one transition: both sides are told
         for (const s in matrix) {
             for (const e in matrix[s]) {
@@ -2371,6 +2584,117 @@ const Anim = {
             errors: errors,
             warnings: warnings
         };
+    },
+
+    // the keys rules as the assembler takes them (keys_code): a block names scripts or groups, or is a piece one includes;
+    // a script has one block; every line checked as a text, its event declared, its signal a constant 0..255, its
+    // condition an expression of a script. err(kind 'keys', the block's number, the line's number or null, text). The
+    // size of the code with the blocks and their table after it
+    checkKeys(a, ctx, size, err) {
+        const blocks = a.keys || [];
+        if (!blocks.length) return size;
+        const where = b => this.keysHeadText(b);
+        let pieces = {};
+        blocks.forEach((b, bi) => {
+            if (!b.names.length || !b.names.every(n => this.isName(n))) err('keys', bi, null, where(b) + ': keys <script or group>, ...; or keys <name> of a piece to include');
+            if (!this.isKeysPiece(a, b)) return;
+            if (pieces[b.names[0]] !== undefined) err('keys', bi, null, 'keys ' + b.names[0] + ': a piece of that name is given twice');
+            else pieces[b.names[0]] = bi;
+        });
+        const cond = Object.assign({}, ctx, {
+            allowParams: true,
+            allowT: false
+        });
+        // each line once, where it is written: [bytes of its line in the code, or 0 when it is never kept]
+        let lineBytes = blocks.map((b, bi) => b.lines.map((l, li) => {
+            const say = text => err('keys', bi, li, text);
+            try {
+                const again = this.parseKeysLine(this.keysLineText(l));
+                if (again.include !== undefined) {
+                    if (pieces[again.include] === undefined) say('include ' + again.include + ': no keys piece of that name (keys ' + again.include + ', not a script or group)');
+                    return 0;
+                }
+            } catch (e) {
+                say(e.message);
+                return 0;
+            }
+            let body = 0;
+            for (const x of l.actions) {
+                if (x.do === 'stop') body += 1;
+                else if (x.do === 'use') body += 5;
+                else if (x.do === 'event') {
+                    body += 2;
+                    if (!a.events.includes(x.event)) say('event ' + x.event + ': no such event of this animation');
+                } else if (x.do === 'signal') {
+                    body += 2;
+                    let t = null;
+                    try {
+                        t = this.parseExpr(String(x.value), Object.assign({}, ctx, {
+                            allowParams: false,
+                            allowT: false
+                        }));
+                    } catch (e) {}
+                    if (!t || t[0] !== 'num') say('signal ' + x.value + ': must be a constant');
+                    else try {
+                        this.whole(t[1], 0, 255);
+                    } catch (e) {
+                        say('signal ' + x.value + ': ' + e.message);
+                    }
+                }
+            }
+            // the condition: none or a constant not 0, a single 0; a constant 0, the line is never kept
+            let c = 1;
+            if (l.cond !== undefined) {
+                try {
+                    const t = this.parseExpr(String(l.cond), cond);
+                    if (t[0] === 'num' && t[1] === 0) return 0;
+                    if (t[0] !== 'num') {
+                        const code = this.exprCode(t);
+                        if (code.bytes > 255 || code.depth > 16) say("the expression '" + l.cond + "' is too large for the engine");
+                        c = 1 + code.bytes;
+                    }
+                } catch (e) {
+                    say('if ' + l.cond + ': ' + e.message);
+                }
+            }
+            return 3 + c + body;
+        }));
+        // the blocks of scripts: their names, their includes put in, a script given rules once
+        let included = new Set(),
+            given = {};
+        const flat = (bi, chain) => {
+            let n = 0;
+            blocks[bi].lines.forEach((l, li) => {
+                if (l.include === undefined) {
+                    n += lineBytes[bi][li];
+                    return;
+                }
+                const p = pieces[l.include];
+                if (p === undefined) return;
+                if (chain.includes(l.include)) {
+                    err('keys', bi, li, 'include ' + l.include + ': it includes itself');
+                    return;
+                }
+                included.add(l.include);
+                n += flat(p, chain.concat([l.include]));
+            });
+            return n;
+        };
+        blocks.forEach((b, bi) => {
+            if (this.isKeysPiece(a, b)) return;
+            for (const n of b.names) {
+                const members = this.keysMembers(a, n);
+                if (!members.length && !a.groups.some(g => g.name === n)) err('keys', bi, null, where(b) + ": no script or group '" + n + "'");
+                for (const m of members) {
+                    if (given[m] !== undefined) err('keys', bi, null, 'script ' + m + ' has keys rules already (' + where(blocks[given[m]]) + ')');
+                    else given[m] = bi;
+                }
+            }
+            size += flat(bi, []) + 1;
+        });
+        for (const name in pieces)
+            if (!included.has(name)) err('keys', pieces[name], null, 'keys ' + name + ': no script or group of that name, and no include of it');
+        return size + 2 * a.scripts.length;
     },
 
     // a file of JSON gives its animation: checked, unknown keys dropped. {animation} or {error}
@@ -2465,6 +2789,50 @@ const Anim = {
                 script.lines.push(notes(l, line));
             }
             r.scripts.push(script);
+        }
+        // the keys rules: a block names scripts, groups or a piece; a line includes a piece, or does actions if a condition
+        for (const b of a.keys || []) {
+            if (!b || !Array.isArray(b.names) || !b.names.length || !b.names.every(n => typeof n === 'string') || !Array.isArray(b.lines)) return bad('a block of keys ' + JSON.stringify(b));
+            let block = notes(b, {
+                names: b.names.slice(),
+                lines: []
+            });
+            for (const l of b.lines) {
+                let line;
+                if (l && typeof l.include === 'string') line = {
+                    include: l.include
+                };
+                else if (l && Array.isArray(l.actions)) {
+                    line = {
+                        actions: []
+                    };
+                    for (const x of l.actions) {
+                        if (x && x.do === 'stop') line.actions.push({
+                            do: 'stop'
+                        });
+                        else if (x && x.do === 'event' && typeof x.event === 'string') line.actions.push({
+                            do: 'event',
+                            event: x.event
+                        });
+                        else if (x && x.do === 'signal' && value(x.value) !== null) line.actions.push({
+                            do: 'signal',
+                            value: value(x.value)
+                        });
+                        else if (x && x.do === 'use' && Array.isArray(x.keys) && x.keys.length && x.keys.every(k => typeof k === 'string')) line.actions.push({
+                            do: 'use',
+                            keys: x.keys.slice()
+                        });
+                        else return bad('an action of keys ' + JSON.stringify(x));
+                    }
+                    if (!line.actions.length) return bad('a line of keys without actions ' + JSON.stringify(l));
+                    if (l.cond !== undefined) {
+                        if (value(l.cond) === null) return bad('a condition of keys ' + JSON.stringify(l.cond));
+                        line.cond = value(l.cond);
+                    }
+                } else return bad('a line of keys ' + JSON.stringify(l));
+                block.lines.push(notes(l, line));
+            }
+            (r.keys || (r.keys = [])).push(block);
         }
         for (const x of a.rules || []) {
             if (!x || typeof x.event !== 'string' || typeof x.source !== 'string' || typeof x.to !== 'string' || !this.whens.includes(x.when))
@@ -2801,6 +3169,7 @@ const Anim = {
         }
         if (!isScript) return;
         for (const g of a.groups) g.scripts = g.scripts.map(r => r === oldName ? newName : r);
+        for (const b of a.keys || []) b.names = b.names.map(n => n === oldName ? newName : n);
         for (const r of a.rules) {
             if (r.source === oldName) r.source = newName;
             if (r.to === oldName) r.to = newName;
@@ -2814,6 +3183,14 @@ const Anim = {
         for (const r of a.rules) {
             if (r.source === oldName) r.source = newName;
         }
+        for (const b of a.keys || []) b.names = b.names.map(n => n === oldName ? newName : n);
+    },
+    // a script or a group taken away is taken out of the blocks of keys rules; a block that names nothing more goes
+    keysWithout(a, name) {
+        if (!a.keys) return;
+        for (const b of a.keys) b.names = b.names.filter(n => n !== name);
+        a.keys = a.keys.filter(b => b.names.length);
+        if (!a.keys.length) delete a.keys;
     },
 
     // rules that name a script, a group or an event
@@ -2826,11 +3203,13 @@ const Anim = {
         a.scripts = a.scripts.filter(s => s.name !== name);
         a.rules = a.rules.filter(r => r.source !== name && r.to !== name);
         for (const g of a.groups) g.scripts = g.scripts.filter(r => r !== name);
+        this.keysWithout(a, name);
     },
 
     removeGroup(a, name) {
         a.groups = a.groups.filter(g => g.name !== name);
         a.rules = a.rules.filter(r => r.source !== name);
+        this.keysWithout(a, name);
     },
 
     renameEvent(a, oldName, newName) {
@@ -2846,6 +3225,10 @@ const Anim = {
         for (const r of a.rules) {
             if (r.event === oldName) r.event = newName;
         }
+        for (const b of a.keys || [])
+            for (const l of b.lines)
+                for (const x of l.actions || [])
+                    if (x.do === 'event' && x.event === oldName) x.event = newName;
     },
 
     // a param renamed takes its statements with it
@@ -2979,6 +3362,7 @@ class AnimRunner {
 
     say(text) {
         const log = this.state.log;
+        if (this.quiet && log[log.length - 1] === text) return;
         log.push(text);
         if (log.length > 10) log.shift();
     }
@@ -3064,8 +3448,55 @@ class AnimRunner {
                 st.dice = (Math.imul(st.dice >>> 0, 214013) + 2531011) >>> 0;
                 return (st.dice >>> 16) % ((n >>> 0) + 1);
             },
-            picture: name => this.pictures ? this.pictures.number(name) : 0
+            picture: name => this.pictures ? this.pictures.number(name) : 0,
+            // a button of the input the player is given (none: 0, as the engine without input)
+            key: code => {
+                const input = this.input;
+                if (!input) return 0;
+                const k = code & 31,
+                    how = code >> 5 & 3;
+                const bit = k === 30 ? this.arrow(false) : k === 31 ? this.arrow(true) : k < 30 ? 1 << k : 0;
+                const keys = how === 0 ? input.held : how === 1 ? input.held & ~input.used : how === 2 ? input.pressed : 0;
+                return keys & bit ? 1 : 0;
+            },
+            // the picture shown, its number in the pack as the player knows it; none: -1
+            image: () => this.pictures && this.pictures.image ? this.pictures.image(st.frame) : -1
         };
+    }
+    // the arrow that points forward of the actor as it faces now (back: the other way), as dgx_ge_expr_arrow: its bit
+    arrow(back) {
+        const st = this.state;
+        const [x, y] = AnimRunner.apply(AnimRunner.orient(st.flip, st.turn), back ? -1 : 1, 0);
+        return x > 0 ? 1 << Anim.keys.right : x < 0 ? 1 << Anim.keys.left : y > 0 ? 1 << Anim.keys.down : 1 << Anim.keys.up;
+    }
+    // the keys rules of the script the actor is in, once a tick, as dgx_ge_actor_control: input {held, pressed, used}
+    // of buttons' bits (DGX_GE_KEY_*), used changed by use. The lines are those of the script the tick began in; each
+    // reads the actor as it is when it comes. Whether an event was taken
+    control(input) {
+        const st = this.state;
+        const block = st.script && Anim.keysOf(this.a, st.script);
+        if (!block) return false;
+        let sent = false,
+            stop = false;
+        this.input = input;
+        this.quiet = true; // what repeats tick after tick is said once
+        for (const {
+                line
+            } of Anim.keysLinesOf(this.a, block)) {
+            if (stop) break;
+            if (line.cond !== undefined && Anim.evalExpr(this.tree(line.cond), st.params, 0, this.velocity()) === 0) continue;
+            for (const x of line.actions) {
+                if (x.do === 'event') sent = this.event(x.event) || sent;
+                else if (x.do === 'use') {
+                    let bits = 0;
+                    for (const k of x.keys) bits |= k === 'arrows' ? 15 : k === 'fwd' ? this.arrow(false) : k === 'back' ? this.arrow(true) : 1 << Anim.keys[k];
+                    input.used = (input.used | bits & input.held) >>> 0;
+                } else if (x.do === 'signal') this.say('signal ' + Anim.constValue(x.value, this.defines));
+                else stop = true;
+            }
+        }
+        this.quiet = false;
+        return sent;
     }
     // the value of an operand now, with the params and the velocity of the actor
     value(v, t) {

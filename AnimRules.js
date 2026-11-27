@@ -78,6 +78,9 @@ const AnimRulesBase = {
         removeRule(i) {
             this.animation.rules.splice(i, 1);
         },
+        keysText(l) {
+            return Anim.keysLineText(l);
+        },
     },
 };
 
@@ -114,6 +117,13 @@ const AnimState = {
         },
         preview() {
             return this.joining ? this.joinPreview(this.joining, this.script) : null;
+        },
+        // its keys rules: the block that names it, its lines with the pieces put in
+        keysBlock() {
+            return Anim.keysOf(this.animation, this.script);
+        },
+        keysLines() {
+            return this.keysBlock ? Anim.keysLinesOf(this.animation, this.keysBlock) : [];
         },
         // where the state goes by itself: gotos to scripts, the code of the next one, hold
         ownWays() {
@@ -275,6 +285,14 @@ const AnimState = {
             <div><b>{{T('By itself:', 'Сам:')}}</b>
                 <span v-for="w in ownWays" class="anim-chip-link">{{w.text}} <a v-if="w.to" href="#" @click.prevent="openState(w.to)">{{w.to}}</a></span>
                 <span v-if="!ownWays.length" class="help-text">{{T('nothing', 'ничего')}}</span>
+            </div>
+            <div v-if="(animation.keys || []).length"><b :title="T('Its keys rules: the lines looked at once a tick while the actor is in it', 'Его правила кнопок: строки, которые смотрятся раз в тик, пока актёр в нём')">{{T('Buttons:', 'Кнопки:')}}</b>
+                <template v-if="keysBlock">
+                    <a href="#" @click.prevent="spritesStore.openAnimTab('keys')" class="anim-chip-link">keys {{keysBlock.names.join(', ')}}</a>
+                    <div v-for="x in keysLines" class="anim-chip-link anim-keys-of-state">{{keysText(x.line)}}<span v-if="x.from.length" class="help-text"> ({{T('from', 'из')}} {{x.from.join(' → ')}})</span></div>
+                    <span v-if="!keysLines.length" class="help-text">{{T('no lines', 'строк нет')}}</span>
+                </template>
+                <span v-else class="help-text">{{T('none: the buttons do nothing here', 'нет: кнопки здесь ничего не делают')}}</span>
             </div>
             <div><b>{{T('Comes here:', 'Сюда ведут:')}}</b>
                 <span v-if="!Object.keys(incoming).length && !gotosHere.length" class="warning-text">{{T('from nowhere: no transition and no goto', 'ниоткуда: ни перехода, ни goto')}}</span>
@@ -715,6 +733,196 @@ const AnimGroups = {
                 <input v-model="newGroup" :placeholder="T('new group', 'новая группа')" size="12" @keyup.enter="addGroup">
                 <button class="btn btn-sm btn-outline-secondary" @click="addGroup">{{T('+ group', '+ группа')}}</button>
             </div>
+        </div>
+    `
+};
+
+// the keys rules: what the buttons do, looked at once a tick in the script the actor is in (dgx_ge_actor_control).
+// A block names scripts or groups, or is a piece other blocks include; its lines go in order, each does its actions
+// by commas if its condition holds, stop ends the look. A line is edited as its text
+const AnimKeys = {
+    mixins: [AnimRulesBase],
+    data() {
+        return {
+            newBlock: '',
+            message: '',
+            bad: {}, // 'block line' -> the error of a text typed there, kept until the text is right
+        };
+    },
+    computed: {
+        blocks() {
+            return this.animation.keys || [];
+        },
+        // the problems of the check by block: {block: {null: [...], line: [...]}}
+        problems() {
+            const c = Anim.check(this.set, this.spritesStore.sprites.sets);
+            let out = {};
+            for (const [list, error] of [
+                    [c.errors, true],
+                    [c.warnings, false]
+                ])
+                for (const p of list) {
+                    if (p.kind !== 'keys') continue;
+                    const b = out[p.name] || (out[p.name] = {});
+                    (b[p.line === null || p.line === undefined ? 'head' : p.line] || (b[p.line === null || p.line === undefined ? 'head' : p.line] = [])).push({
+                        text: p.text,
+                        error: error
+                    });
+                }
+            return out;
+        },
+        // the scripts with no keys rules: the buttons do nothing there
+        deaf() {
+            return this.scriptNames.filter(s => !Anim.keysOf(this.animation, s));
+        },
+    },
+    methods: {
+        piece(b) {
+            return Anim.isKeysPiece(this.animation, b);
+        },
+        // the scripts of a block: of each name, a group's or the script
+        members(b) {
+            return [...new Set(b.names.flatMap(n => Anim.keysMembers(this.animation, n)))];
+        },
+        // the pieces that include this one, and the blocks of scripts they come to
+        includers(b) {
+            return this.blocks.filter(x => x.lines.some(l => l.include === b.names[0])).map(x => x.names.join(', '));
+        },
+        lineText(l) {
+            return Anim.keysLineText(l);
+        },
+        // a line in words, as the engine's explainer says it
+        words(l) {
+            if (l.include !== undefined) return T('the rules of the piece ' + l.include + ' here', 'здесь правила куска ' + l.include);
+            const done = (l.actions || []).map(x => x.do === 'event' ? T('the event ' + x.event, 'событие ' + x.event) :
+                x.do === 'use' ? T('use ' + x.keys.join(', ') + ' until let go', 'занять ' + x.keys.join(', ') + ' до отпускания') :
+                x.do === 'signal' ? T('a signal to the game ' + x.value, 'сигнал игре ' + x.value) : T('no more lines', 'дальше не смотреть')).join(', ');
+            return l.cond !== undefined ? T('if ' + l.cond + ': ' + done, 'если ' + l.cond + ': ' + done) : T('always: ', 'всегда: ') + done;
+        },
+        setLine(b, bi, li, event) {
+            const text = event.target.value.trim();
+            const key = bi + ' ' + li;
+            try {
+                const l = Anim.parseKeysLine(text);
+                const old = b.lines[li];
+                if (old.above) l.above = old.above;
+                if (old.note) l.note = old.note;
+                b.lines.splice(li, 1, l);
+                delete this.bad[key];
+            } catch (e) {
+                this.bad[key] = e.message;
+            }
+        },
+        // the text back as the line is: what was said of another text is no more (no change comes then)
+        typed(l, bi, li, event) {
+            if (event.target.value.trim() === this.lineText(l)) delete this.bad[bi + ' ' + li];
+        },
+        addLine(b, bi, event) {
+            const text = event.target.value.trim();
+            if (!text) return;
+            try {
+                b.lines.push(Anim.parseKeysLine(text));
+                event.target.value = '';
+                delete this.bad[bi + ' new'];
+            } catch (e) {
+                this.bad[bi + ' new'] = e.message;
+            }
+        },
+        moveLine(b, li, d) {
+            const j = li + d;
+            if (j < 0 || j >= b.lines.length) return;
+            [b.lines[li], b.lines[j]] = [b.lines[j], b.lines[li]];
+            this.bad = {};
+        },
+        removeLine(b, li) {
+            b.lines.splice(li, 1);
+            this.bad = {};
+        },
+        names(text) {
+            const names = text.split(',').map(n => n.trim());
+            return text.trim() && names.every(n => Anim.isName(n)) ? names : null;
+        },
+        setNames(b, event) {
+            const names = this.names(event.target.value);
+            if (!names) {
+                this.message = T("'" + event.target.value + "': names of scripts or groups by commas, or one name of a piece", "'" + event.target.value + "' — имена скриптов или групп через запятую либо одно имя куска");
+                event.target.value = b.names.join(', ');
+                return;
+            }
+            // a piece renamed: its includes follow it
+            const old = b.names[0];
+            if (this.piece(b) && names.length === 1 && !Anim.keysMembers(this.animation, names[0]).length)
+                for (const x of this.blocks)
+                    for (const l of x.lines)
+                        if (l.include === old) l.include = names[0];
+            b.names = names;
+            this.message = '';
+        },
+        addBlock() {
+            const names = this.names(this.newBlock || this.edit.animScript || '');
+            if (!names) {
+                this.message = T('Names of scripts or groups by commas, or one name of a piece', 'Имена скриптов или групп через запятую либо одно имя куска');
+                return;
+            }
+            const a = this.animation;
+            (a.keys || (a.keys = [])).push({
+                names: names,
+                lines: []
+            });
+            this.newBlock = '';
+            this.message = '';
+        },
+        removeBlock(bi) {
+            const b = this.blocks[bi];
+            if (b.lines.length && !confirm(T('Remove the keys rules ' + b.names.join(', ') + ' with their ' + b.lines.length + ' lines?', 'Удалить правила кнопок ' + b.names.join(', ') + ' и их строки (' + b.lines.length + ')?'))) return;
+            this.animation.keys.splice(bi, 1);
+            if (!this.animation.keys.length) delete this.animation.keys;
+            this.bad = {};
+        },
+        current(b) {
+            return !this.piece(b) && this.members(b).includes(this.edit.animScript);
+        },
+    },
+    template: `
+        <div class="anim-keys">
+            <div class="help-text">{{T('Keys rules (DGX-GE 0.7.2): once a tick the game calls dgx_ge_actor_control, and the engine goes through the lines of the script the actor is in, in order. A line does its actions by commas — event (at once, by the matrix), use (the buttons held are not fresh until let go), signal (to the game), stop (no line after it) — if its condition holds; without if, always. Conditions read the buttons: key(b) held, fresh(b) held and not used, pressed(b) went down; fwd and back are the arrows by the way the actor faces. A piece (one name, no script or group) is put into blocks by include.',
+                'Правила кнопок (DGX-GE 0.7.2): раз в тик игра зовёт dgx_ge_actor_control, и движок проходит по порядку строки скрипта, в котором актёр. Строка делает свои действия через запятую — event (сразу, по матрице), use (держащиеся кнопки не свежие до отпускания), signal (игре), stop (дальше не смотреть) — если условие верно; без if — всегда. Условия читают кнопки: key(b) держится, fresh(b) держится и не занята, pressed(b) нажата; fwd и back — стрелки по тому, куда смотрит актёр. Кусок (одно имя, не скрипт и не группа) вставляется в блоки через include.')}}</div>
+            <div v-if="message" class="error-text">{{message}} <button @click="message = ''">x</button></div>
+            <div v-for="(b, bi) in blocks" :key="bi" class="anim-group" :class="{'group-current': current(b)}">
+                <div class="anim-group-head">
+                    <span class="anim-keys-word">keys</span>
+                    <input :value="b.names.join(', ')" @change="setNames(b, $event)" size="20" class="anim-script-name" :title="T('Scripts or groups by commas: their rules; one name of no script or group: a piece, put in by include', 'Скрипты или группы через запятую — их правила; одно имя не скрипта и не группы — кусок, его вставляют через include')">
+                    <span v-if="piece(b)" class="help-text">{{T('a piece', 'кусок')}}<template v-if="includers(b).length">, {{T('in', 'в')}} {{includers(b).join('; ')}}</template></span>
+                    <span v-else class="anim-members"><a v-for="s in members(b)" href="#" @click.prevent="openState(s)" class="anim-chip-link">{{s}}</a></span>
+                    <button class="btn btn-sm btn-remove" @click="removeBlock(bi)" :title="T('Remove the block', 'Удалить блок')">x</button>
+                </div>
+                <div v-for="p in (problems[bi] || {}).head || []" :class="p.error ? 'error-text' : 'warning-text'">{{p.text}}</div>
+                <div class="anim-keys-lines">
+                    <template v-for="(l, li) in b.lines" :key="bi + ' ' + li + ' ' + lineText(l)">
+                        <div class="anim-keys-row">
+                            <span class="anim-keys-number">{{li + 1}}</span>
+                            <input class="anim-keys-line" :value="lineText(l)" @change="setLine(b, bi, li, $event)" @input="typed(l, bi, li, $event)" :title="T('event <name>, use <buttons>, signal <n>, stop by commas, then if <condition>; or include <piece>', 'event <имя>, use <кнопки>, signal <n>, stop через запятую, затем if <условие>; или include <кусок>')">
+                            <span class="anim-keys-buttons"><button @click="moveLine(b, li, -1)" :title="T('Earlier: the lines go in order', 'Раньше: строки идут по порядку')">↑</button><button @click="moveLine(b, li, 1)" :title="T('Later', 'Позже')">↓</button>
+                                <button class="btn btn-sm btn-remove" @click="removeLine(b, li)" :title="T('Remove the line', 'Удалить строку')">×</button></span>
+                        </div>
+                        <div class="help-text anim-keys-words">{{words(l)}}</div>
+                        <div v-if="bad[bi + ' ' + li]" class="error-text anim-keys-words">{{T('not taken:', 'не принято:')}} {{bad[bi + ' ' + li]}}</div>
+                        <div v-for="p in (problems[bi] || {})[li] || []" :class="p.error ? 'error-text' : 'warning-text'" class="anim-keys-words">{{p.text}}</div>
+                    </template>
+                    <div class="anim-keys-row">
+                        <span class="anim-keys-number">+</span>
+                        <input class="anim-keys-line" :placeholder="T('a line, e.g. event jump, use up fwd, stop if fresh(fwd) and fresh(up)', 'строка, например event jump, use up fwd, stop if fresh(fwd) and fresh(up)')" @change="addLine(b, bi, $event)">
+                    </div>
+                    <div v-if="bad[bi + ' new']" class="error-text anim-keys-words">{{bad[bi + ' new']}}</div>
+                </div>
+            </div>
+            <div v-if="!blocks.length" class="anim-empty">{{T('No keys rules: the game moves the actor by its events alone.', 'Правил кнопок нет: игра двигает актёра только своими событиями.')}}</div>
+            <div>
+                <input v-model="newBlock" :placeholder="edit.animScript || T('scripts or groups', 'скрипты или группы')" size="20" @keyup.enter="addBlock">
+                <button class="btn btn-sm btn-outline-secondary" @click="addBlock" :title="T('A block of keys rules of these scripts or groups (by commas), or a piece of one name', 'Блок правил кнопок этих скриптов или групп (через запятую) либо кусок с одним именем')">{{T('+ keys', '+ keys')}}</button>
+            </div>
+            <div v-if="blocks.length && deaf.length" class="help-text">{{T('No keys rules, the buttons do nothing there:', 'Без правил кнопок, кнопки там ничего не делают:')}}
+                <a v-for="s in deaf" href="#" @click.prevent="openState(s)" class="anim-chip-link">{{s}}</a></div>
         </div>
     `
 };

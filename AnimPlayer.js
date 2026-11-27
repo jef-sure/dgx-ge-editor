@@ -13,6 +13,8 @@ const AnimPlayer = {
             view: null, // a copy of the state of the runner, what the template shows
             history: [], // states at the frames before, to step back
             message: '',
+            pad: false, // the keyboard is the player's pad: the keys rules of the script run once a tick from it
+            padShown: '', // the buttons held, as the state shows them
         };
     },
     created() {
@@ -32,8 +34,22 @@ const AnimPlayer = {
         this.resize.observe(this.$refs.box);
         AnimUi.player = this;
         this.draw();
+        this.padHeld = 0; // the bits of the buttons the keyboard holds now
+        this.padDown = 0; // and those that went down since the last tick: a tap between two ticks is not lost
+        this.input = { // as dgx_ge_input_t has them: held, went down at the last update, used by a move
+            held: 0,
+            pressed: 0,
+            used: 0
+        };
+        this.onPadKey = event => this.padKey(event);
+        window.addEventListener('keydown', this.onPadKey, true);
+        window.addEventListener('keyup', this.onPadKey, true);
+        window.addEventListener('blur', this.onPadKey);
     },
     unmounted() {
+        window.removeEventListener('keydown', this.onPadKey, true);
+        window.removeEventListener('keyup', this.onPadKey, true);
+        window.removeEventListener('blur', this.onPadKey);
         this.pause();
         clearTimeout(this.rebuildTimer);
         this.resize.disconnect();
@@ -129,12 +145,20 @@ const AnimPlayer = {
             const wasPlaying = this.playing;
             this.pause();
             this.runner = new AnimRunner(this.animation);
+            if (this.pad) this.runner.input = this.input;
             // the numbers of the pictures as the packer gives them from this file: set after set, frame after frame
             const names = this.spritesStore.sprites.sets.flatMap(s => s.frames.map(f => Anim.imageName(s, f.image)));
             const numbers = Object.fromEntries(names.map((n, i) => [n, i]));
             this.runner.pictures = {
                 number: name => numbers[name] ?? 0,
-                name: n => names[n]
+                name: n => names[n],
+                // the picture a frame statement shows, its number (image in expressions); a number not known: itself
+                image: statement => {
+                    const f = this.frameOf(statement);
+                    if (f) return numbers[Anim.imageName(this.spritesStore.sprites.sets.find(s => s.name === f.setName), f.frame.image)] ?? -1;
+                    if (statement && statement.name !== undefined) return numbers[statement.name] ?? -1;
+                    return statement && statement.number !== undefined ? statement.number : -1;
+                }
             };
             // the pockets and the amount the player is told; a thing drawn into the hand shows its kind's first frame
             let counts = {};
@@ -202,6 +226,12 @@ const AnimPlayer = {
                 this.last = now;
                 const due = this.runner.state.due;
                 const before = this.runner.copy();
+                // a tick of a game: the buttons, the keys rules of the script, then the actor on (dgx_ge_input_update,
+                // dgx_ge_actor_control, dgx_ge_actor_advance)
+                if (this.pad) {
+                    this.padUpdate();
+                    this.runner.control(this.input);
+                }
                 this.runner.advance(ms);
                 if (this.runner.state.due !== due) {
                     this.history.push(before);
@@ -220,6 +250,65 @@ const AnimPlayer = {
         toggle() {
             if (this.playing) this.pause();
             else this.play();
+        },
+        // the keyboard as a pad: arrows, Z a, X b, A x, S y, Q lb, W rb, Enter start, Shift select. When the pictures look
+        // left the screen is mirrored, and so are the left and right arrows: the arrow points where the actor is seen to go
+        padBit(event) {
+            const arrows = {
+                ArrowLeft: this.faceLeft ? 'right' : 'left',
+                ArrowRight: this.faceLeft ? 'left' : 'right',
+                ArrowUp: 'up',
+                ArrowDown: 'down'
+            };
+            const keys = {
+                z: 'a',
+                x: 'b',
+                a: 'x',
+                s: 'y',
+                q: 'lb',
+                w: 'rb',
+                Enter: 'start',
+                Shift: 'select'
+            };
+            const name = arrows[event.key] || keys[event.key.length === 1 ? event.key.toLowerCase() : event.key];
+            return name ? 1 << Anim.keys[name] : 0;
+        },
+        padKey(event) {
+            if (event.type === 'blur') {
+                this.padHeld = 0;
+                return;
+            }
+            if (!this.pad || event.ctrlKey || event.altKey || event.metaKey) return;
+            const t = event.target;
+            if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable || t.closest && t.closest('.CodeMirror'))) return;
+            const bit = this.padBit(event);
+            if (!bit) return;
+            if (event.type === 'keydown') {
+                this.padHeld |= bit;
+                this.padDown |= bit;
+            } else this.padHeld &= ~bit;
+            event.preventDefault();
+            event.stopPropagation();
+        },
+        // dgx_ge_input_update of the buttons alone: what went down since the last tick; a button let go is fresh again
+        padUpdate() {
+            const held = (this.padHeld | this.padDown) >>> 0,
+                input = this.input;
+            this.padDown = 0;
+            input.used = (input.used & held) >>> 0;
+            input.pressed = (held & ~input.held) >>> 0;
+            input.held = held;
+            this.padShown = Object.keys(Anim.keys).filter(k => k !== 'fwd' && k !== 'back' && k !== 'action' && held & 1 << Anim.keys[k])
+                .map(k => input.used & 1 << Anim.keys[k] ? k + '*' : k).join(' ');
+        },
+        setPad(on) {
+            this.pad = on;
+            this.padHeld = this.padDown = 0;
+            this.input.held = this.input.pressed = this.input.used = 0;
+            this.padShown = '';
+            // the expressions of the steps read the same input (key() in goto if), none without the pad
+            this.runner.input = on ? this.input : null;
+            if (on && !this.playing) this.play();
         },
         // a state to step back to, when the actor moved on from it; 300 at most
         keep(before) {
@@ -505,6 +594,8 @@ const AnimPlayer = {
                 <label :title="T('amount: how many things are in the actor itself (a stack on the floor), for frames by expression', 'amount: сколько вещей в самом персонаже (стопка на полу), для кадров по выражению')">amount
                     <input v-model.lazy.number="edit.playAmount" class="num" size="3" @change="rebuild"></label>
                 <label :title="T('Masks of the frame; after a masks statement only the active ones', 'Маски кадра; после команды masks — только действующие')"><input type="checkbox" v-model="edit.playMasks"> {{T('Masks', 'Маски')}}</label>
+                <label v-if="(animation.keys || []).length" :title="T('The keyboard is a pad: the keys rules of the script the actor is in run once a tick (dgx_ge_actor_control), key() of the steps reads it too. Arrows; Z — a, X — b, A — x, S — y, Q — lb, W — rb, Enter — start, Shift — select', 'Клавиатура — пад: правила кнопок скрипта, в котором актёр, работают раз в тик (dgx_ge_actor_control), key() в шагах тоже её читает. Стрелки; Z — a, X — b, A — x, S — y, Q — lb, W — rb, Enter — start, Shift — select')"><input type="checkbox" :checked="pad" @change="setPad($event.target.checked)"> {{T('Buttons', 'Кнопки')}}</label>
+                <span v-if="pad" class="cursor-text" :title="T('Held now; * used by a move (not fresh until let go)', 'Держатся сейчас; * — заняты движением (не свежие до отпускания)')">{{padShown || '—'}}</span>
             </div>
             <div class="anim-player-body">
             <div class="anim-stage-box" ref="box"><canvas ref="canvas" class="anim-stage" width="480" height="260"></canvas></div>

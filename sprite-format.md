@@ -395,6 +395,7 @@ Example from `examples/walk.json` (the same thing as text is in
 | `groups` | Groups: a name and an explicit list of scripts. A script may be in several groups, but only once in each | `group still: stand, turn` |
 | `scripts` | Scripts in order: the order gives their numbers in the bytecode, and a script that runs to its end continues into the next one in this order | `script stand` and the lines under it |
 | `rules` | Transition rules | `on walk: still -> walk end` |
+| `keys` | Optional. Keys rules: what the buttons do in a script (see below) | `keys stand, run` and the lines under it |
 
 Names of scripts, labels, events, groups and parameters consist of letters,
 digits and `_`; script and label names don't repeat, and neither do
@@ -537,6 +538,23 @@ where:
   `path`, not in tiles, not in dialog conditions, not in `param` initial
   values; never folded at build time. A parameter or `define` named `axis`
   hides the function. The editor's player has no gamepad, so it gets 0;
+- `key(NAME)`, `fresh(NAME)`, `pressed(NAME)` — a button of the same input,
+  1 or 0: held now; held and not yet used by a move (`use` of the keys
+  rules); went down since the last look. The names are those of a gamepad
+  (`left`, `right`, `up`, `down`, `a` or `action`, `b`, `x`, `y`, `start`,
+  `select`, `home`, `lb`, `rb`, `lt`, `rt`, `l3`, `r3`) and `fwd`, `back`: the
+  arrow the actor faces and the one behind it (the gamepad's BACK button is
+  `select`). In the blob, step 56 and a byte: the button's bit number
+  (`fwd` 30, `back` 31) and how it is read in bits 5–6 (0 held, 1 fresh,
+  2 pressed). Where `axis` may be read, and only there; a parameter or
+  `define` of that name hides the function. The editor's player reads the
+  keyboard when its **Buttons** box is on, otherwise 0;
+- `image` — the picture the actor shows now, its number in the pack (−1
+  none; step 57); not in `path` or tiles; a parameter, `define` or picture
+  named `image` hides it. `in(TABLE, value)` — 1 when the value is one of
+  the table's numbers (step 58 and the table's offset u16); of a constant,
+  worked out at build time: `in(stands, image)` asks whether the actor
+  stands in any of the pictures of the table `stands`;
 - `velocity`, `accel`, `set`, `add`, `release` can also use the actor's
   parameters, `vx` and `vy` — its current velocity in scene points per
   second, x forward (in its axes: the mirror and the turn taken into
@@ -709,6 +727,64 @@ order means nothing, there are no priorities and no "all scripts" (`*`). Two
 rules that give one cell different answers are a conflict, an error; two
 rules with the same answer are fine. If a group name matches a script name,
 the rule refers to the group.
+
+### Keys rules
+
+DGX-GE 0.7.2. Once a tick a game calls `dgx_ge_actor_control(actor, input, …)`
+before it moves the actor on, and the engine goes through the keys rules of
+the script the actor is in, line by line. `keys` is a list of blocks
+`{names, lines}`:
+
+```json
+"keys": [
+    { "names": ["alive"], "lines": [{ "actions": [{ "do": "stop" }], "cond": "dead" }] },
+    { "names": ["stand", "turn_end"], "lines": [
+        { "include": "alive" },
+        { "actions": [{ "do": "signal", "value": 7 }], "cond": "pressed(select)" },
+        { "actions": [{ "do": "event", "event": "jump" }, { "do": "use", "keys": ["up", "fwd"] }, { "do": "stop" }],
+          "cond": "fresh(fwd) and fresh(up)" }
+    ] }
+]
+```
+
+The same as text:
+
+```
+keys alive
+    stop if dead
+keys stand, turn_end
+    include alive
+    signal 7 if pressed(select)
+    event jump, use up fwd, stop if fresh(fwd) and fresh(up)
+```
+
+- `names` — the scripts or groups the block is for (a group gives its
+  scripts). A block of one name that is no script and no group is a
+  **piece**: its lines are put where a line `include <piece>` stands (at
+  build time). A piece nobody includes, or one that includes itself, is an
+  error; so is a script that gets rules from two blocks, and a block of
+  several names one of which is no script or group.
+- A line does its `actions`, in order, if its `cond` holds (no `cond`:
+  always; a constant 0: the line is not kept). An action: `event` — the
+  event at once, as `dgx_ge_actor_event` (the matrix says what follows; it
+  must be declared by the animation); `use` — these buttons, of those held,
+  are not fresh until let go (`arrows` is the four arrows, `fwd` and `back`
+  are worked out by the way the actor faces at that moment); `signal` — a
+  constant 0…255 told to the game; `stop` — no line after this one is
+  looked at. Without `stop` the next line is looked at too.
+- A line reads the actor as it is when the line comes (after an event, in
+  the script the event led to); the lines are those of the script the tick
+  began in.
+- In the text a block ends at a statement of the animation (`keys`,
+  `script`, `label`, `on`, `group`, `param`, `define`, `table`, `game`,
+  `pockets`, `stack`, `event`); a line of the block is known by its first
+  word: `event`, `use`, `signal`, `stop`, `include`. So `event` in a block is
+  an action, and the events are declared before the rules. The editor
+  writes the blocks after the declarations, before the scripts.
+- In the blob the blocks follow the scripts' code, then a table of a u16
+  per script (where its block begins + 1, 0 none); bytes 18–19 of the DGAN
+  header say where the table is (+ 1, 0 no rules). A blob without rules is
+  as before.
 
 ## Scenes
 

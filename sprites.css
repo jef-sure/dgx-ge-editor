@@ -1854,3 +1854,46 @@ html, body {
     color: #6b7785;
     font-style: italic;
 }
+
+.anim-keys-word {
+    font-family: monospace;
+    font-weight: bold;
+}
+
+.anim-keys-line {
+    font-family: monospace;
+    font-size: 0.9em;
+}
+
+.anim-keys-row {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    margin-top: 3px;
+}
+
+.anim-keys-row .anim-keys-line {
+    flex: 1;
+    min-width: 10em;
+}
+
+.anim-keys-number {
+    width: 1.5em;
+    text-align: right;
+    color: #888;
+    font-size: 0.85em;
+}
+
+.anim-keys-words {
+    margin-left: 2em;
+    font-size: 0.85em;
+}
+
+.anim-keys-buttons {
+    white-space: nowrap;
+}
+
+.anim-keys-of-state {
+    display: block;
+    margin-left: 1em;
+}

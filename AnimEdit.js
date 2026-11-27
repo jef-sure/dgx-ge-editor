@@ -127,6 +127,8 @@ const AnimToolbar = {
             if (event.ctrlKey || event.altKey || event.metaKey) return;
             const player = AnimUi.player;
             if (!player) return;
+            // the keyboard is the player's pad: its buttons are the actor's
+            if (player.pad && player.padBit(event)) return;
             if (event.key === ' ') player.toggle();
             else if (event.key === 'ArrowRight' || event.key === '.') player.stepForward();
             else if (event.key === 'ArrowLeft' || event.key === ',') player.stepBack();
@@ -172,6 +174,7 @@ const AnimMain = {
                 ['rules', T('Rules', 'Правила'), T('The list of events and all the rules of transitions', 'Список событий и все правила переходов')],
                 ['byEvent', T('By event', 'По событию'), T('An event: what it does in all the states', 'Событие: что оно делает во всех состояниях')],
                 ['groups', T('Groups', 'Группы'), T('Groups of states: one transition for several at once', 'Группы состояний: общий переход сразу для нескольких')],
+                ['keys', T('Buttons', 'Кнопки'), T('Keys rules: what the buttons do in a state, looked at once a tick', 'Правила кнопок: что кнопки делают в состоянии, смотрятся раз в тик')],
                 ['graph', T('Graph', 'Граф'), T('Graph: the states and the arrows of transitions between them', 'Граф: состояния и стрелки переходов между ними')],
                 ['matrix', T('Matrix', 'Матрица'), T('A table «state × event» for an overview', 'Таблица «состояние × событие» для обзора')],
             ];
@@ -190,6 +193,7 @@ const AnimMain = {
                 <AnimRules v-if="edit.animTab === 'rules'"></AnimRules>
                 <AnimByEvent v-else-if="edit.animTab === 'byEvent'"></AnimByEvent>
                 <AnimGroups v-else-if="edit.animTab === 'groups'"></AnimGroups>
+                <AnimKeys v-else-if="edit.animTab === 'keys'"></AnimKeys>
                 <AnimGraph v-else-if="edit.animTab === 'graph'"></AnimGraph>
                 <AnimMatrix v-else></AnimMatrix>
             </template>

@@ -39,6 +39,7 @@ app.component('AnimScripts', AnimScripts);
 app.component('AnimText', AnimText);
 app.component('AnimRules', AnimRules);
 app.component('AnimGroups', AnimGroups);
+app.component('AnimKeys', AnimKeys);
 app.component('AnimState', AnimState);
 app.component('AnimGraph', AnimGraph);
 app.component('AnimByEvent', AnimByEvent);

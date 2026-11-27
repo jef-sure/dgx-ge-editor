@@ -2090,7 +2090,7 @@ const useSpriteStore = Pinia.defineStore('sprites', {
             if (!Game.parts.some(x => x[0] === e.gamePart)) e.gamePart = 'constants';
             if (!['scripts', 'transitions', 'numbers'].includes(e.animView)) e.animView = 'scripts';
             if (!['text', 'steps'].includes(e.scriptsAs)) e.scriptsAs = 'text';
-            if (!['rules', 'byEvent', 'groups', 'graph', 'matrix'].includes(e.animTab)) e.animTab = 'rules';
+            if (!['rules', 'byEvent', 'groups', 'keys', 'graph', 'matrix'].includes(e.animTab)) e.animTab = 'rules';
             if (!['styles', 'dialogs'].includes(e.dialogPage)) e.dialogPage = 'styles';
             if (!['say', 'choose'].includes(e.dialogMode)) e.dialogMode = 'say';
             for (const k of ['frames', 'anim', 'scenes', 'dialogs'])
