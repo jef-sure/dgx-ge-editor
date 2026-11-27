@@ -5,6 +5,7 @@
 // are drawn by Pen (bezier.c repeated), point for point what DGX draws. Editing such a font is the hw-fonts editor's
 const HwFont = {
     NONE: -32768,
+    ELEMENT_BYTES: 14, // sizeof(dgx_hw_element_t) on every target
     types: {
         DGX_HW_DOT: 1,
         DGX_HW_LINE: 2,
@@ -36,33 +37,42 @@ const HwFont = {
             const v = m[1].split(',').map(x => x.trim()).filter(x => x).map(x => x === 'DGX_HW_NONE' ? this.NONE : parseInt(x, 10));
             return Object.fromEntries(keys.map((k, i) => [k, v[i]]));
         });
+        // a glyph as since DGX 0.12.1, {byte offset of its elements, w, h, adv, xo, yo, count}, its symbol the one of its own
+        // number; or as before it, {{.elements = elements + K, .hw = symbols + i}, w, h, adv, xo, yo}
         const glyphs = [...block(/glyph_t\s+glyphs\[\]\s*=\s*\{([\s\S]*?)\};/).matchAll(
-            /\{\s*\{\s*\.elements\s*=\s*elements\s*\+\s*(\d+)\s*,\s*\.hw\s*=\s*symbols\s*\+\s*(\d+)\s*\}\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\}/g)].map(m => {
-            const s = symbols[+m[2]];
+            /\{\s*(?:\{\s*\.elements\s*=\s*elements\s*\+\s*(\d+)\s*,\s*\.hw\s*=\s*symbols\s*\+\s*(\d+)\s*\}|(\d+))\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*(?:,\s*\d+\s*)?\}/g)].map((m, i) => {
+            const s = symbols[m[3] === undefined ? +m[2] : i];
+            const at = m[3] === undefined ? +m[1] : +m[3] / this.ELEMENT_BYTES;
             const n = s.begin_connection + s.main_segments + s.end_connection + s.post_segments;
             return {
-                elements: elements.slice(+m[1], +m[1] + n),
+                elements: elements.slice(at, at + n),
                 hw: s,
-                width: +m[3],
-                height: +m[4],
-                xAdvance: +m[5],
-                xOffset: +m[6],
-                yOffset: +m[7]
+                width: +m[4],
+                height: +m[5],
+                xAdvance: +m[6],
+                xOffset: +m[7],
+                yOffset: +m[8]
             };
         });
-        const ranges = [...block(/glyph_array_t\s+glyph_ranges\[\]\s*=\s*\{([\s\S]*?)\};/).matchAll(/\{\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*glyphs\s*\+\s*(\d+)\s*\}/g)]
-            .map(m => [int0(m[1]), int0(m[2]), +m[3]]);
+        // a range's first glyph: its number, as since DGX 0.12.1, or glyphs + its number, as before it; the empty one ending them left
+        const ranges = [...block(/glyph_array_t\s+glyph_ranges\[\]\s*=\s*\{([\s\S]*?)\};/).matchAll(/\{\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(?:glyphs\s*\+\s*)?(\d+)\s*\}/g)]
+            .map(m => [int0(m[1]), int0(m[2]), +m[3]]).filter(m => m[1] > 0);
+        if (!glyphs.length || !ranges.length) throw new Error('no glyphs of a form read');
         let hw = {};
         for (const m of block(/dgx_hw_font_t\s+hw\s*=\s*\{([\s\S]*?)\};/).matchAll(/\.(\w+)\s*=\s*("[^"]*"|-?\d+)/g)) hw[m[1]] = m[2].startsWith('"') ? m[2].slice(1, -1) : +m[2];
         const fields = {};
         for (const m of src.slice(src.lastIndexOf('dgx_font_t')).matchAll(/\.(\w+)\s*=\s*([-\w.&]+)/g)) fields[m[1]] = m[2];
-        const name = /dgx_font_t\s*\*\s*(\w+)\s*\(/.exec(src);
+        // its constant, as since DGX 0.12, or its function, as before it
+        const named = /\bconst\s+dgx_font_t\s+(\w+)\s*=\s*\{|\bdgx_font_t\s*\*\s*(\w+)\s*\(/.exec(src);
+        const name = named && (named[1] || named[2]);
         if (!name || fields.f_type !== 'DGX_FONT_HW') throw new Error('no handwritten font of DGX');
+        // a measure by its name since DGX 0.12, or before it
+        const measure = (now, before) => fields[now] !== undefined ? fields[now] : fields[before];
         return {
-            name: name[1],
+            name: name,
             f_type: 'DGX_FONT_HW',
-            yAdvance: parseInt(fields.yAdvance, 10),
-            yOffsetLowest: parseInt(fields.yOffsetLowest, 10),
+            yAdvance: parseInt(measure('y_advance', 'yAdvance'), 10),
+            yOffsetLowest: parseInt(measure('y_offset_lowest', 'yOffsetLowest'), 10),
             hw: hw,
             ranges: ranges,
             glyphList: glyphs,

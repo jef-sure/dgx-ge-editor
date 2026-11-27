@@ -1008,7 +1008,9 @@ portrait (`left`, `right`, `portraitWidth`), the pen of the handwritten font
 width, and the colours (fill, border, text, bar, name).
 
 - **Fonts: Load font .c…** loads DGX fonts from C sources (font2c writes
-  them; DGX ships several: TerminusTTFMedium12, ArialRegular12…) and the
+  them; the forms of DGX 0.12.1 and later, of 0.12.0 and of before are all
+  read, but not the dot fonts, `DGX_FONT_DOTS`; DGX ships several:
+  TerminusTTFMedium12, DroidSansRegular9…) and the
   handwritten font (`font0ss.c`: the style's scale is the line height in
   pixels, the pen is hard or soft). Without a font no text is visible; fonts
   are not part of the markup file and are kept in the browser.

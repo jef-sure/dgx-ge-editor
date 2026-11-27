@@ -190,7 +190,8 @@ const Text = {
         for (let p = 0; p < scr.data.length; ++p)
             if (scr.data[p]) put(p % scr.width, Math.floor(p / scr.width), soft ? scr.data[p] / 15 : 1);
     },
-    // a bitmap font of DGX from its C source (as font2c writes it, or one of DGX), as DGX's font2c/dgx_fonts.py (read_font) reads it
+    // a bitmap font of DGX from its C source (as font2c writes it, or one of DGX), as DGX's font2c/dgx_fonts.py (read_font) reads it:
+    // a constant, const dgx_font_t Name = {...}, as since DGX 0.12, or a function, dgx_font_t *Name() {...}, as before it
     readFont(src) {
         const noComments = t => t.replace(/\/\*[\s\S]*?\*\//g, '');
         const int0 = t => /^0x/i.test(t) ? parseInt(t, 16) : parseInt(t, 10);
@@ -199,25 +200,31 @@ const Text = {
         const bitmaps = [...noComments(m[1]).matchAll(/0x([0-9A-Fa-f]+)/g)].map(x => parseInt(x[1], 16));
         m = /glyph_t\s+glyphs\[\]\s*=\s*\{([\s\S]*?)\};/.exec(src);
         if (!m) throw new Error('no glyphs');
+        // a glyph as since DGX 0.12.1, {offset in bitmaps, w, h, adv, xo, yo, 0}, or as before it, {{bitmaps + offset}, w, h, adv, xo, yo}
         const glyphs = [...noComments(m[1]).matchAll(
-                /\{\s*\{\s*(?:\.bitmap\s*=\s*)?bitmaps\s*\+\s*(\d+)\s*\}\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\}/g)]
-            .map(x => x.slice(1, 7).map(Number));
+                /\{\s*(?:\{\s*(?:\.bitmap\s*=\s*)?bitmaps\s*\+\s*(\d+)\s*\}|(\d+))\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*(?:,\s*\d+\s*)?\}/g)]
+            .map(x => [x[1] === undefined ? x[2] : x[1], ...x.slice(3, 8)].map(Number));
         m = /glyph_array_t\s+glyph_ranges\[\]\s*=\s*\{([\s\S]*?)\};/.exec(src);
         if (!m) throw new Error('no glyph ranges');
-        const ranges = [...m[1].matchAll(/\{\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*glyphs\s*\+\s*(\d+)\s*\}/g)]
-            .map(x => [int0(x[1]), int0(x[2]), Number(x[3])]);
+        // a range's first glyph: its number, as since DGX 0.12.1, or glyphs + its number, as before it; the empty one ending them left
+        const ranges = [...m[1].matchAll(/\{\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(?:glyphs\s*\+\s*)?(\d+)\s*\}/g)]
+            .map(x => [int0(x[1]), int0(x[2]), Number(x[3])]).filter(x => x[1] > 0);
+        if (!glyphs.length || !ranges.length) throw new Error('no glyphs of a form read');
         let fields = {};
         for (const x of src.slice(src.lastIndexOf('dgx_font_t')).matchAll(/\.(\w+)\s*=\s*([-\w.]+)/g)) fields[x[1]] = x[2];
-        const name = /dgx_font_t\s*\*\s*(\w+)\s*\(/.exec(src);
-        if (!name || fields.yAdvance === undefined || fields.yOffsetLowest === undefined) throw new Error('no font of DGX');
+        const name = this.fontName(src);
+        // a measure by its name since DGX 0.12, or before it
+        const measure = (now, before) => fields[now] !== undefined ? fields[now] : fields[before];
+        const yAdvance = measure('y_advance', 'yAdvance'), yOffsetLowest = measure('y_offset_lowest', 'yOffsetLowest');
+        if (!name || yAdvance === undefined || yOffsetLowest === undefined) throw new Error('no font of DGX');
         const fType = fields.f_type || 'DGX_FONT_BITMAP_LINES';
         const stream = fType === 'DGX_FONT_BITMAP_STREAM';
         let font = {
-            name: name[1],
+            name: name,
             f_type: fType,
-            yAdvance: parseInt(fields.yAdvance, 10),
-            yOffsetLowest: parseInt(fields.yOffsetLowest, 10),
-            xWidest: Math.trunc(parseFloat(fields.xWidest || 0)),
+            yAdvance: parseInt(yAdvance, 10),
+            yOffsetLowest: parseInt(yOffsetLowest, 10),
+            xWidest: Math.trunc(parseFloat(measure('x_widest', 'xWidest') || 0)),
             glyphs: {},
             first_advance: ranges.length ? glyphs[ranges[0][2]][3] : 0
         };
@@ -245,6 +252,11 @@ const Text = {
             }
         }
         return font;
+    },
+    // the name of a font in its C source: its constant, as since DGX 0.12, or its function, as before it; null: none
+    fontName(src) {
+        const m = /\bconst\s+dgx_font_t\s+(\w+)\s*=\s*\{|\bdgx_font_t\s*\*\s*(\w+)\s*\(/.exec(src);
+        return m ? m[1] || m[2] : null;
     },
     // where a line begins as the style aligns it ('left', 'middle', 'right'): the room of the box (bytes) by the whole
     // line (appearing, its letters stand where they will), as draw() of dgx_ge_text.c
