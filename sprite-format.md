@@ -396,6 +396,7 @@ Example from `examples/walk.json` (the same thing as text is in
 | `scripts` | Scripts in order: the order gives their numbers in the bytecode, and a script that runs to its end continues into the next one in this order | `script stand` and the lines under it |
 | `rules` | Transition rules | `on walk: still -> walk end` |
 | `keys` | Optional. Keys rules: what the buttons do in a script (see below) | `keys stand, run` and the lines under it |
+| `takes` | Optional. Take rules: what is done with one of this kind taken (see below) | `take on taken: pockets draw hand, event got` |
 
 Names of scripts, labels, events, groups and parameters consist of letters,
 digits and `_`; script and label names don't repeat, and neither do
@@ -777,7 +778,7 @@ keys stand, turn_end
   began in.
 - In the text a block ends at a statement of the animation (`keys`,
   `script`, `label`, `on`, `group`, `param`, `define`, `table`, `game`,
-  `pockets`, `stack`, `event`); a line of the block is known by its first
+  `pockets`, `stack`, `take`, `event`); a line of the block is known by its first
   word: `event`, `use`, `signal`, `stop`, `include`. So `event` in a block is
   an action, and the events are declared before the rules. The editor
   writes the blocks after the declarations, before the scripts.
@@ -785,6 +786,54 @@ keys stand, turn_end
   per script (where its block begins + 1, 0 none); bytes 18–19 of the DGAN
   header say where the table is (+ 1, 0 no rules). A blob without rules is
   as before.
+
+### Take rules
+
+DGX-GE 0.7.4. What is done with a thing taken is said by the thing's kind,
+by the event its taker's hit sends it (`hit HAND on ITEM event taken` in the
+taker's script); the game calls `dgx_ge_take` and the engine does what it
+can. `takes` is a list of rules `{on, how, point, event, talk}`:
+
+```json
+"takes": [
+    { "on": "taken", "how": "pockets", "point": "hand", "event": "got", "talk": 3 },
+    { "on": "drunk", "how": "hand", "point": "grip" },
+    { "on": "opened", "how": "search" }
+]
+```
+
+The same as text:
+
+```
+take on taken: pockets draw hand, event got, talk 3
+take on drunk: hand grip
+take on opened: search
+```
+
+- `on` — an event of this animation; one rule for an event. A kind with no
+  rule for the event is not taken by it.
+- `how` — `pockets`: into the taker's pockets, as many of a stack as go in,
+  the rest lies on; with `point` (`pockets draw <point>`) one of them is
+  drawn into the taker's hand at that point. `hand`: the thing itself is
+  held in the taker's hand at `point` (required). `search`: nothing moves,
+  the game shows what it holds (no `point`).
+- `event` — optional, told to the taker: an event of the pack, as those of
+  `hit`.
+- `talk` — optional, a dialog for the game to start: its name (matched as
+  the header names blobs, so `tale` is the dialog `tale`, blob `TALE`), or
+  its number 0…65534. The dialogs of the document come into the pack after
+  the animations; since DGX-GE 0.7.5 the packer writes the dialog's number in
+  when it comes, and refuses the pack if no dialog or blob of that name ever
+  does.
+- In the text a `take` line stands alone and ends a block of keys rules.
+  The editor writes the rules after `pockets` and `stack`, before the keys
+  rules.
+- In the blob the rules follow the table of the keys rules (a table of none
+  is written when the kind has take rules and no keys rules), after a u16:
+  where they are + 1. Then a byte, their count, and 6 bytes a rule: the
+  event, the way (1 pockets, 2 hand, 3 search), the point (0xFF none), the
+  taker's event (0xFF none), the talk, u16 (0xFFFF none). A blob without
+  take rules is as before.
 
 ## Scenes
 

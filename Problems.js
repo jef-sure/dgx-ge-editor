@@ -222,7 +222,7 @@ const Problems = {
         }
         return out;
     },
-    // a problem of an animation leads to its script, rule, event or group
+    // a problem of an animation leads to its script, rule, event, group, keys rules or take rule
     whereOfAnim(set, p) {
         let w = {
             page: 'anim',
@@ -246,6 +246,12 @@ const Problems = {
         } else if (p.kind === 'keys') {
             w.animView = 'transitions';
             w.animTab = 'keys';
+        } else if (p.kind === 'take') {
+            // a take rule is of its event
+            const t = Number.isInteger(p.name) && (set.animation.takes || [])[p.name];
+            w.animView = 'transitions';
+            w.animTab = 'byEvent';
+            if (t) w.event = t.on;
         }
         return w;
     },

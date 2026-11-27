@@ -1897,3 +1897,7 @@ html, body {
     display: block;
     margin-left: 1em;
 }
+
+.anim-take {
+    border-left-color: #e0d0a8;
+}

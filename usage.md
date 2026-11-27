@@ -777,7 +777,13 @@ text, the way the engine reads it and the way it lies in the game folder
   list: "on event, from a state or group, to a state, when". It can be
   filtered by event and by source.
 - **By event**: the selected event: from which states it leads where, grouped
-  by target, and in which states it does nothing.
+  by target, and in which states it does nothing. Under them, its take rule
+  (DGX-GE 0.7.4): `take on <event>:` and what is done with one of this kind
+  taken by it — `pockets`, `pockets draw <point>`, `hand <point>` or
+  `search`, then by commas `event <name>` for the taker and `talk <dialog or
+  number>`. The rule is edited as its text (Enter takes it, an empty text or
+  × removes it); under it, what it does in words and the problems the checks
+  find there.
 - **Groups**: the groups with their script lists and rules: rename, delete,
   add or remove a script ("+ state" also first shows what it would give),
   edit a group's rules and add new ones. Naming a script twice in a group is

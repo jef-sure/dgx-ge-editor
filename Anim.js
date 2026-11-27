@@ -156,6 +156,7 @@ const Anim = {
             scripts: [],
             rules: []
             // keys: blocks of keys rules, [{names, lines}] (parseKeysLine), only when the animation has some
+            // takes: what is done with one of it taken, [{on, how, point?, event?, talk?}] (parseTake), only when it has some
         };
     },
 
@@ -802,7 +803,7 @@ const Anim = {
     },
     // what a line of keys rules does (its first word), and the statements of the animation that end a block of them
     keysWords: ['event', 'use', 'signal', 'stop', 'include'],
-    keysEnd: ['keys', 'script', 'label', 'on', 'group', 'event', 'param', 'define', 'table', 'game', 'pockets', 'stack'],
+    keysEnd: ['keys', 'script', 'label', 'on', 'group', 'event', 'param', 'define', 'table', 'game', 'pockets', 'stack', 'take'],
     steerWays: {
         seek: [2, 'to', 2],
         flee: [2, 'from', 2],
@@ -1786,6 +1787,40 @@ const Anim = {
     keysHeadText(b) {
         return 'keys ' + b.names.join(', ');
     },
+    // a take rule (take on <event>: ...), what is done with one of this kind taken by the event a taker's hit sends:
+    // {on, how: 'pockets' | 'hand' | 'search', point?: pockets draw <point> | hand <point>, event?: told to the taker,
+    // talk?: a blob of the pack by name (a dialog added before) or its number}. The text after 'take '
+    takeUsage: 'take on <event>: pockets [draw <point>] | hand <point> | search[, event <event>][, talk <dialog>]',
+    parseTake(rest) {
+        const m = /^on\s+([\p{L}\p{N}_]+)\s*:\s*(.+)$/su.exec(rest.trim());
+        if (!m) throw new Error(this.takeUsage);
+        const parts = this.splitTop(m[2]);
+        const words = parts[0].split(/\s+/).filter(w => w);
+        let t = {
+            on: m[1]
+        };
+        if (words.length === 1 && words[0] === 'pockets') t.how = 'pockets';
+        else if (words.length === 3 && words[0] === 'pockets' && words[1] === 'draw') [t.how, t.point] = ['pockets', words[2]];
+        else if (words.length === 2 && words[0] === 'hand') [t.how, t.point] = ['hand', words[1]];
+        else if (words.length === 1 && words[0] === 'search') t.how = 'search';
+        else throw new Error(this.takeUsage);
+        for (const part of parts.slice(1)) {
+            const sp = part.indexOf(' ');
+            const what = sp < 0 ? part : part.slice(0, sp),
+                name = sp < 0 ? '' : part.slice(sp + 1).trim();
+            if (what === 'event' && this.isName(name) && t.event === undefined) t.event = name;
+            else if (what === 'talk' && /^\d+$/.test(name) && t.talk === undefined) {
+                if (+name > 65534) throw new Error('talk ' + name + ': 0..65534');
+                t.talk = +name;
+            } else if (what === 'talk' && this.isName(name) && t.talk === undefined) t.talk = name;
+            else throw new Error(this.takeUsage);
+        }
+        return t;
+    },
+    takeText(t) {
+        return 'take on ' + t.on + ': ' + (t.how === 'hand' ? 'hand ' + t.point : t.how + (t.point !== undefined ? ' draw ' + t.point : '')) +
+            (t.event !== undefined ? ', event ' + t.event : '') + (t.talk !== undefined ? ', talk ' + t.talk : '');
+    },
     // a block of keys rules is a piece (put in by include) when its one name is no script and no group
     isKeysPiece(a, b) {
         return b.names.length === 1 && !a.scripts.some(s => s.name === b.names[0]) && !a.groups.some(g => g.name === b.names[0]);
@@ -1829,7 +1864,7 @@ const Anim = {
     // reads a text .anim to an animation: {animation, notes, at} or {errors: ['line n: ...']}. Comments are kept with
     // what they stand by: the lines of comment above a statement (above), the comment at the end of its line (note);
     // those of event, game, pockets, stack in animation.heads, those after the last statement in animation.tail. at:
-    // what each line of the text is (at[i] = {script, step} | {script} | {rule} | {group} | null), for an editor of the
+    // what each line of the text is (at[i] = {script, step} | {script} | {rule} | {group} | {keys, line?} | {take} | null), for an editor of the
     // text. A statement 'action N' of the language before params is read as 'set action N'
     parse(text, set) {
         const images = set ? this.imagesOf(set) : {};
@@ -1961,6 +1996,11 @@ const Anim = {
                     if (current) throw new Error(word + ' is of the animation, before its scripts');
                     a[word] = this.operand(rest, ctx, word === 'pockets' ? 0 : 1, 255, 'const');
                     attach(head(word), raw);
+                } else if (word === 'take') {
+                    (a.takes || (a.takes = [])).push(attach(this.parseTake(rest), raw));
+                    at[i] = {
+                        take: a.takes.length - 1
+                    };
                 } else if (word === 'group') {
                     const colon = rest.indexOf(':');
                     const name = (colon < 0 ? rest : rest.slice(0, colon)).trim();
@@ -2079,6 +2119,8 @@ const Anim = {
         blank();
         if (a.pockets !== undefined) put(heads.pockets, '', 'pockets ' + a.pockets);
         if (a.stack !== undefined) put(heads.stack, '', 'stack ' + a.stack);
+        if ((a.takes || []).length) blank();
+        for (const t of a.takes || []) put(t, '', this.takeText(t));
         // the keys rules after the events (event is a line of theirs), before the scripts; a statement ends a block
         for (const b of a.keys || []) {
             blank();
@@ -2387,6 +2429,8 @@ const Anim = {
                 for (const l of sc.lines)
                     for (const k of ['event', 'recoil', 'off'])
                         if ((l.op === 'hit' && k !== 'off' || (l.op === 'contact' || l.op === 'tell' || l.op === 'appear') && k === 'event' || l.op === 'contact' && k === 'off') && l[k] !== undefined) packEvents.add(l[k]);
+            for (const t of oa.takes || [])
+                if (t.event !== undefined) packEvents.add(t.event);
         }
         if (packEvents.size > 255) err(null, null, null, 'the sets have ' + packEvents.size + ' events, 255 at most: their numbers are of the pack');
         // self: the event goes to this actor (recoil, contact), only its own rules can take it
@@ -2541,6 +2585,7 @@ const Anim = {
         });
         size = this.checkKeys(a, ctx, size, err);
         if (size > 0xffff) err('keys', null, null, 'the code is too large with its keys rules');
+        size = this.checkTakes(a, allSets || [set], pointNames, size, err, warn);
         // two answers for one transition: both sides are told
         for (const s in matrix) {
             for (const e in matrix[s]) {
@@ -2564,7 +2609,7 @@ const Anim = {
                 warn('state', s.name, null, 'holds and no rule leads out of it');
         });
         for (const e of a.events) {
-            if (!Object.values(matrix).some(row => row[e])) warn('event', e, null, 'the event does nothing anywhere');
+            if (!Object.values(matrix).some(row => row[e]) && !(a.takes || []).some(t => t.on === e)) warn('event', e, null, 'the event does nothing anywhere');
         }
         // the game's answer to a signal lost: the script signals and goes on, answering no event itself (dgx_ge_explain.py)
         for (const l of this.lostAnswers(a))
@@ -2695,6 +2740,41 @@ const Anim = {
         for (const name in pieces)
             if (!included.has(name)) err('keys', pieces[name], null, 'keys ' + name + ': no script or group of that name, and no include of it');
         return size + 2 * a.scripts.length;
+    },
+
+    // the take rules as the assembler takes them: each a text it reads, on an event of this animation, once an event;
+    // the point one of the pictures', a talk a blob of the pack by its name there (a dialog of the document added
+    // after the animations is numbered in when it comes, DGX-GE 0.7.5), the taker's event one of the pack. err/warn(kind 'take', the rule's number, null, text). The
+    // size of the code with them: the table of the keys rules (of none, when there are no blocks), where they are, they
+    checkTakes(a, sets, pointNames, size, err, warn) {
+        const takes = a.takes || [];
+        if (!takes.length) return size;
+        const f = this.packFile();
+        const dialogs = (f && Array.isArray(f.dialogs) ? f.dialogs : []).map(d => d && d.name).filter(n => typeof n === 'string');
+        let seen = {};
+        takes.forEach((t, ti) => {
+            const say = text => err('take', ti, null, text);
+            try {
+                this.parseTake(this.takeText(t).slice(5));
+            } catch (e) {
+                say(e.message);
+                return;
+            }
+            if (!a.events.includes(t.on)) say('take on ' + t.on + ': no such event of this animation');
+            if (seen[t.on] !== undefined) say('take on ' + t.on + ': given already');
+            seen[t.on] = ti;
+            if (t.point !== undefined && !pointNames.has(t.point) && !pointNames.has(this.packName('', t.point).slice(1)))
+                warn('take', ti, null, "take: no frame of the sets has the point '" + t.point + "': the pack must have it");
+            // the packer finds a talk's blob as the header names blobs: capitals, '_' for the rest (talk tale: the dialog tale)
+            const blob = typeof t.talk === 'string' ? this.nameOf(t.talk) : null;
+            if (blob !== null && !sets.some(o => this.nameOf(o.name) === blob) && !dialogs.some(d => this.nameOf(d) === blob))
+                warn('take', ti, null, 'talk ' + t.talk + ': no set or dialog of the document is named so: the pack must have that blob, or it refuses to be written');
+            if (t.event !== undefined && !sets.some(o => o.animation && o.animation.events.includes(t.event)))
+                warn('take', ti, null, "take: no set declares the event '" + t.event + "' told to the taker: it is an event of the pack nobody here reacts to");
+        });
+        size += ((a.keys || []).length ? 0 : 2 * a.scripts.length) + 2 + 1 + 6 * takes.length;
+        if (size > 0xffff) err('take', null, null, 'the code is too large with its take rules');
+        return size;
     },
 
     // a file of JSON gives its animation: checked, unknown keys dropped. {animation} or {error}
@@ -2833,6 +2913,20 @@ const Anim = {
                 block.lines.push(notes(l, line));
             }
             (r.keys || (r.keys = [])).push(block);
+        }
+        // the take rules: an event of it, a way, a point for a hand or a draw, the taker's event, a talk
+        for (const t of a.takes || []) {
+            const how = t && ['pockets', 'hand', 'search'].includes(t.how) ? t.how : null;
+            if (!how || typeof t.on !== 'string' || (how === 'hand' ? typeof t.point !== 'string' : how === 'search' ? t.point !== undefined : t.point !== undefined && typeof t.point !== 'string') ||
+                t.event !== undefined && typeof t.event !== 'string' || t.talk !== undefined && typeof t.talk !== 'string' && !Number.isInteger(t.talk))
+                return bad('a take rule ' + JSON.stringify(t));
+            let take = {
+                on: t.on,
+                how: how
+            };
+            for (const k of ['point', 'event', 'talk'])
+                if (t[k] !== undefined) take[k] = t[k];
+            (r.takes || (r.takes = [])).push(notes(t, take));
         }
         for (const x of a.rules || []) {
             if (!x || typeof x.event !== 'string' || typeof x.source !== 'string' || typeof x.to !== 'string' || !this.whens.includes(x.when))
@@ -3229,6 +3323,10 @@ const Anim = {
             for (const l of b.lines)
                 for (const x of l.actions || [])
                     if (x.do === 'event' && x.event === oldName) x.event = newName;
+        for (const t of a.takes || []) {
+            if (t.on === oldName) t.on = newName;
+            if (t.event === oldName) t.event = newName;
+        }
     },
 
     // a param renamed takes its statements with it
@@ -3262,6 +3360,11 @@ const Anim = {
     removeEvent(a, name) {
         a.events = a.events.filter(e => e !== name);
         a.rules = a.rules.filter(r => r.event !== name);
+        // its take rule goes with it; the taker's event is of the pack, others may declare it
+        if (a.takes) {
+            a.takes = a.takes.filter(t => t.on !== name);
+            if (!a.takes.length) delete a.takes;
+        }
     },
 };
 

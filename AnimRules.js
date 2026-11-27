@@ -930,7 +930,37 @@ const AnimKeys = {
 // an event and every state: where it leads, by the targets
 const AnimByEvent = {
     mixins: [AnimRulesBase],
+    data() {
+        return {
+            takeBad: '', // the error of a take rule typed, kept until the text is right
+        };
+    },
+    watch: {
+        event() {
+            this.takeBad = '';
+        },
+    },
     computed: {
+        // the take rule of the event: what is done with one of this kind taken by it
+        takeIndex() {
+            return (this.animation.takes || []).findIndex(t => t.on === this.event);
+        },
+        take() {
+            return this.takeIndex < 0 ? null : this.animation.takes[this.takeIndex];
+        },
+        // the rule's text after 'take on <event>: '
+        takeRest() {
+            return this.take ? Anim.takeText(this.take).replace(/^take on [^:]*:\s*/, '') : '';
+        },
+        takeProblems() {
+            const c = Anim.check(this.set, this.spritesStore.sprites.sets);
+            return [...c.errors.map(p => [p, true]), ...c.warnings.map(p => [p, false])]
+                .filter(([p]) => p.kind === 'take' && (p.name === this.takeIndex || p.name === null && this.take))
+                .map(([p, error]) => ({
+                    text: p.text,
+                    error: error
+                }));
+        },
         event: {
             get() {
                 return this.edit.animEvent || this.animation.events[0] || '';
@@ -961,6 +991,47 @@ const AnimByEvent = {
             return this.scriptNames.filter(s => !(this.matrix[s] && this.matrix[s][this.event]));
         },
     },
+    methods: {
+        // the rule in words, as the engine's explainer says it
+        takeWords(t) {
+            const way = t.how === 'search' ? T('nothing moves, the game shows what it holds', 'ничего не двигается, игра показывает, что внутри') :
+                t.how === 'hand' ? T('the thing itself held in the taker\'s hand ' + t.point, 'сама вещь — взявшему в руку ' + t.point) :
+                T('into the taker\'s pockets, as many as go in, the rest lies', 'в карманы взявшего, сколько войдёт, остальное лежит') +
+                (t.point !== undefined ? T('; one into its hand ' + t.point, '; одна — ему в руку ' + t.point) : '');
+            return way + (t.event !== undefined ? T('; the taker told ' + t.event, '; взявшему — ' + t.event) : '') +
+                (t.talk !== undefined ? T('; the talk ' + t.talk, '; разговор ' + t.talk) : '');
+        },
+        // a text typed: the rule of the event as it says; none, no rule
+        setTake(e) {
+            const text = e.target.value.trim();
+            const a = this.animation;
+            if (!text) {
+                this.removeTake();
+                return;
+            }
+            try {
+                const t = Anim.parseTake('on ' + this.event + ': ' + text);
+                if (this.take) {
+                    if (this.take.above) t.above = this.take.above;
+                    if (this.take.note) t.note = this.take.note;
+                    a.takes.splice(this.takeIndex, 1, t);
+                } else (a.takes || (a.takes = [])).push(t);
+                this.takeBad = '';
+            } catch (err) {
+                this.takeBad = err.message;
+            }
+        },
+        // the text back as the rule is: what was said of another text is no more
+        typedTake(e) {
+            if (e.target.value.trim() === this.takeRest) this.takeBad = '';
+        },
+        removeTake() {
+            const a = this.animation;
+            if (this.takeIndex >= 0) a.takes.splice(this.takeIndex, 1);
+            if (a.takes && !a.takes.length) delete a.takes;
+            this.takeBad = '';
+        },
+    },
     template: `
         <div class="anim-by-event">
             <label>{{T('Event', 'Событие')}} <select v-model="event"><option v-for="e in animation.events" :value="e">{{e}}</option></select></label>
@@ -969,9 +1040,21 @@ const AnimByEvent = {
                     · {{T('given by', 'дают')}} <a v-for="s in [...w.sources]" href="#" @click.prevent="openSource(s)" class="anim-chip-link">{{isGroup(s) ? T('group ', 'группа ') + s : s}}</a></div>
                 <div class="anim-members"><a v-for="s in w.scripts" href="#" @click.prevent="openState(s)" class="anim-chip-link">{{s}}</a></div>
             </div>
-            <div v-if="!ways.length" class="anim-empty">{{T('The event does nothing anywhere.', 'Событие нигде ничего не делает.')}}</div>
+            <div v-if="!ways.length" class="anim-empty">{{take ? T('No state changes by it.', 'Состояний оно не меняет.') : T('The event does nothing anywhere.', 'Событие нигде ничего не делает.')}}</div>
             <div v-if="silent.length && ways.length" class="anim-way"><b>{{T('Does nothing in ' + silent.length + ' states:', 'Ничего не делает в состояниях (' + silent.length + '):')}}</b>
                 <div class="anim-members"><a v-for="s in silent" href="#" @click.prevent="openState(s)" class="anim-chip-link">{{s}}</a></div>
+            </div>
+            <div v-if="event" class="anim-way anim-take">
+                <div class="anim-keys-row">
+                    <span class="anim-keys-word" :title="T('What is done with one of this kind taken by this event, the one the hit of its taker sends (hit HAND on ITEM event ' + event + ')', 'Что делается с вещью этого вида, взятой этим событием, которое шлёт удар взявшего (hit HAND on ITEM event ' + event + ')')">take on {{event}}:</span>
+                    <input class="anim-keys-line" :key="event + ' ' + takeRest" :value="takeRest" @change="setTake($event)" @input="typedTake($event)"
+                        :placeholder="T('not taken by it; e.g. pockets draw hand, event got, talk FOUND', 'этим не берётся; например pockets draw hand, event got, talk FOUND')"
+                        :title="T('pockets [draw <point>] | hand <point> | search, then by commas event <an event for the taker>, talk <dialog or number>; empty: no rule', 'pockets [draw <точка>] | hand <точка> | search, затем через запятую event <событие взявшему>, talk <диалог или число>; пусто — правила нет')">
+                    <span class="anim-keys-buttons"><button v-if="take" class="btn btn-sm btn-remove" @click="removeTake" :title="T('Not taken by this event', 'Этим событием не берётся')">×</button></span>
+                </div>
+                <div v-if="take" class="help-text anim-keys-words">{{takeWords(take)}}</div>
+                <div v-if="takeBad" class="error-text anim-keys-words">{{T('not taken:', 'не принято:')}} {{takeBad}}</div>
+                <div v-for="p in takeProblems" :class="p.error ? 'error-text' : 'warning-text'" class="anim-keys-words">{{p.text}}</div>
             </div>
         </div>
     `
